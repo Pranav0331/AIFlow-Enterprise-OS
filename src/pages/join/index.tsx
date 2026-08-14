@@ -46,6 +46,8 @@ const JoinCompany = () => {
           toast.error(
             err instanceof Error ? err.message : "Could not join that company"
           );
+        } finally {
+          setIsSubmitting(false);
         }
       })();
     }

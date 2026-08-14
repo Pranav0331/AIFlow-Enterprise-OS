@@ -10,7 +10,7 @@ import { v } from "convex/values";
 export const joinWithCode = mutation({
   args: {
     code: v.string(),
-    name: v.string(),
+    name: v.optional(v.string()),
   },
   handler: async (ctx, { code, name }) => {
     const userId = await getAuthUserId(ctx);
@@ -33,7 +33,7 @@ export const joinWithCode = mutation({
       throw new Error("Invalid company code");
     }
 
-    const exactName = name.trim();
+    const exactName = (name && name.trim()) || (user?.name && user.name.trim()) || "A new employee";
 
     await ctx.db.patch(userId, {
       name: exactName,
