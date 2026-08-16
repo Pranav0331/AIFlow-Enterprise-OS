@@ -10,4 +10,6 @@
  * Enter does not support VITE_* environment variables, so the URL is kept
  * here as a plain constant instead of an env var.
  */
-export const CONVEX_URL = "https://outstanding-peacock-486.eu-west-1.convex.cloud";
+export const CONVEX_URL =
+  import.meta.env.VITE_CONVEX_URL ||
+  "https://decisive-goose-441.convex.cloud";

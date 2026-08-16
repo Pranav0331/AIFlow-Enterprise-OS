@@ -3,7 +3,7 @@ export default {
     {
       domain:
         process.env.CONVEX_SITE_URL ??
-        "https://outstanding-peacock-486.eu-west-1.convex.site",
+        "https://decisive-goose-441.convex.site",
       applicationID: "convex",
     },
   ],
