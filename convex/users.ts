@@ -3,6 +3,7 @@ import { mutation, query, type MutationCtx } from "./_generated/server";
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { requireRole } from "./lib/tenant";
+import { requireNonEmptyText } from "./lib/validation";
 
 /** Returns the authed user's own profile (incl. tenantId/role), or null. */
 export const currentUser = query({
@@ -82,11 +83,21 @@ export const updateEmployee = mutation({
   },
   handler: async (ctx, { userId, name, departmentId, managerId, isActive }) => {
     const caller = await requireRole(ctx, ["admin", "hr"]);
-    await assertSameTenantUser(ctx, caller.tenantId!, userId);
+    const target = await assertSameTenantUser(ctx, caller.tenantId!, userId);
+    if (target.role === "admin" && caller.role !== "admin") {
+      throw new Error("Only an admin can modify an admin account");
+    }
 
     const patch: Record<string, unknown> = {};
-    if (name !== undefined) patch.name = name;
-    if (isActive !== undefined) patch.isActive = isActive;
+    if (name !== undefined) {
+      patch.name = requireNonEmptyText(name, "Name", 120);
+    }
+    if (isActive !== undefined) {
+      if (target.role === "admin" && !isActive) {
+        throw new Error("Cannot deactivate an admin account");
+      }
+      patch.isActive = isActive;
+    }
 
     if (departmentId !== undefined) {
       if (departmentId === null) {
@@ -146,10 +157,10 @@ export const listMyTeam = query({
 
     return allUsers.filter((u) => {
       if (u._id === caller._id) return false;
+      if (caller.role === "admin" || caller.role === "hr") return true;
       const isDirectlyAssigned = u.managerId === caller._id;
       const isInSameDepartment = Boolean(caller.departmentId && u.departmentId === caller.departmentId);
-      const isUnassignedEmployee = !u.managerId && u.role === "employee";
-      return isDirectlyAssigned || isInSameDepartment || isUnassignedEmployee;
+      return isDirectlyAssigned || isInSameDepartment;
     });
   },
 });
@@ -176,23 +187,16 @@ export const updateProfile = mutation({
     if (!userId) {
       throw new Error("Not authenticated");
     }
-    const trimmed = name.trim();
-    if (!trimmed) {
-      throw new Error("Name cannot be empty");
-    }
+    const trimmed = requireNonEmptyText(name, "Name", 120);
     await ctx.db.patch(userId, { name: trimmed });
   },
 });
 
-/** Safe migration: recovers missing user names from signup/join audit logs for existing users. */
+/** Safe migration (admin/HR only): recovers missing user names from signup/join audit logs for existing users. */
 export const fixMissingNames = mutation({
   args: {},
   handler: async (ctx) => {
-    const userId = await getAuthUserId(ctx);
-    if (!userId) return { updated: 0 };
-
-    const caller = await ctx.db.get(userId);
-    if (!caller?.tenantId) return { updated: 0 };
+    const caller = await requireRole(ctx, ["admin", "hr"]);
 
     const users = await ctx.db
       .query("users")

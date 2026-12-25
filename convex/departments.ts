@@ -1,6 +1,7 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 import { getCallerTenantId, requireRole } from "./lib/tenant";
+import { requireNonEmptyText, sanitizeOptionalText } from "./lib/validation";
 
 /** Departments belonging to the caller's own tenant only. */
 export const listByTenant = query({
@@ -27,8 +28,8 @@ export const create = mutation({
 
     return await ctx.db.insert("departments", {
       tenantId: caller.tenantId!,
-      name,
-      description,
+      name: requireNonEmptyText(name, "Department name", 100),
+      description: sanitizeOptionalText(description, "Description", 500),
     });
   },
 });

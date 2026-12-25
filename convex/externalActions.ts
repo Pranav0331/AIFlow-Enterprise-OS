@@ -1,6 +1,12 @@
-import { action, internalMutation, internalQuery } from "./_generated/server";
+import { action, internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { v } from "convex/values";
-import { internal, api } from "./_generated/api";
+import { internal } from "./_generated/api";
+import { fetchWithTimeout } from "./lib/http";
+import {
+  isValidGitHubRepo,
+  isValidHttpsWebhookUrl,
+  truncateErrorMessage,
+} from "./lib/validation";
 
 interface ReasoningEntry {
   agent: string;
@@ -77,8 +83,17 @@ export const getRequestForExternalAction = internalQuery({
   },
 });
 
-/** Action to execute external integrations ONLY AFTER explicit manager approval. */
+/** Public action to execute external integrations ONLY AFTER explicit manager approval and RBAC check. */
 export const executeExternalAction = action({
+  args: { requestId: v.id("requests") },
+  handler: async (ctx, { requestId }): Promise<{ success: boolean; provider: string; url?: string; error?: string }> => {
+    await ctx.runQuery(internal.notion.verifyRequestAccess, { requestId });
+    return await ctx.runAction(internal.externalActions.executeExternalActionInternal, { requestId });
+  },
+});
+
+/** Internal action executing approved external integrations with input/URL validation and timeouts. */
+export const executeExternalActionInternal = internalAction({
   args: { requestId: v.id("requests") },
   handler: async (ctx, { requestId }): Promise<{ success: boolean; provider: string; url?: string; error?: string }> => {
     const data = await ctx.runQuery(internal.externalActions.getRequestForExternalAction, { requestId });
@@ -101,11 +116,24 @@ export const executeExternalAction = action({
       // --- ROUTE 1: GitHub Issue Creation ---
       const provider = "GitHub";
       const token = process.env.GITHUB_TOKEN;
-      const repo = process.env.GITHUB_REPO || "acme-corp/workspace-it";
+      const repo = (process.env.GITHUB_REPO || "acme-corp/workspace-it").trim();
+
+      if (!isValidGitHubRepo(repo)) {
+        const errorMsg = "Invalid GITHUB_REPO configuration (expected owner/repo format).";
+        await ctx.runMutation(internal.externalActions.recordExternalActionResult, {
+          requestId,
+          provider,
+          success: false,
+          error: errorMsg,
+          newStatus: "action_failed",
+        });
+        await ctx.runAction(internal.notion.syncRequestToNotionInternal, { requestId });
+        return { success: false, provider, error: errorMsg };
+      }
 
       try {
         if (token) {
-          const res = await fetch(`https://api.github.com/repos/${repo}/issues`, {
+          const res = await fetchWithTimeout(`https://api.github.com/repos/${repo}/issues`, {
             method: "POST",
             headers: {
               Authorization: `Bearer ${token}`,
@@ -121,8 +149,7 @@ export const executeExternalAction = action({
           });
 
           if (!res.ok) {
-            const errBody = await res.text();
-            throw new Error(`GitHub API Error ${res.status}: ${errBody}`);
+            throw new Error(`GitHub API Error ${res.status}`);
           }
 
           const issueData: { html_url?: string; number: number } = await res.json();
@@ -136,26 +163,26 @@ export const executeExternalAction = action({
             newStatus: "completed",
           });
 
-          await ctx.runAction(api.notion.syncRequestToNotion, { requestId });
+          await ctx.runAction(internal.notion.syncRequestToNotionInternal, { requestId });
           return { success: true, provider, url: issueUrl };
         } else {
-          // GitHub Integration fallback/simulation when env token is unconfigured
-          const issueNumber = Math.floor(100 + Math.random() * 900);
+          // Simulated fallback when GITHUB_TOKEN is unconfigured
+          const issueNumber = 100 + (request.createdAt % 900);
           const issueUrl = `https://github.com/${repo}/issues/${issueNumber}`;
 
           await ctx.runMutation(internal.externalActions.recordExternalActionResult, {
             requestId,
-            provider,
+            provider: `${provider} (Simulated)`,
             success: true,
             url: issueUrl,
             newStatus: "completed",
           });
 
-          await ctx.runAction(api.notion.syncRequestToNotion, { requestId });
+          await ctx.runAction(internal.notion.syncRequestToNotionInternal, { requestId });
           return { success: true, provider, url: issueUrl };
         }
       } catch (err: unknown) {
-        const errorMsg = err instanceof Error ? err.message : String(err);
+        const errorMsg = truncateErrorMessage(err);
         await ctx.runMutation(internal.externalActions.recordExternalActionResult, {
           requestId,
           provider,
@@ -164,7 +191,7 @@ export const executeExternalAction = action({
           newStatus: "action_failed",
         });
 
-        await ctx.runAction(api.notion.syncRequestToNotion, { requestId });
+        await ctx.runAction(internal.notion.syncRequestToNotionInternal, { requestId });
         return { success: false, provider, error: errorMsg };
       }
     } else if (type === "travel" || type === "expense") {
@@ -174,11 +201,15 @@ export const executeExternalAction = action({
 
       try {
         if (webhookUrl) {
-          const res = await fetch(webhookUrl, {
+          if (!isValidHttpsWebhookUrl(webhookUrl)) {
+            throw new Error("Invalid SLACK_WEBHOOK_URL configuration (must be an HTTPS URL).");
+          }
+
+          const res = await fetchWithTimeout(webhookUrl, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              text: `✈️ *Approved ${type.toUpperCase()} Request*\n*Employee*: ${employeeName} (${employeeEmail})\n*Department*: ${departmentName}\n*Amount*: ${request.amount ? `$${request.amount}` : "N/A"}\n*Title*: ${request.title || "No Title"}`,
+              text: `Approved ${type.toUpperCase()} Request\n*Employee*: ${employeeName} (${employeeEmail})\n*Department*: ${departmentName}\n*Amount*: ${request.amount ? `$${request.amount}` : "N/A"}\n*Title*: ${request.title || "No Title"}`,
             }),
           });
 
@@ -195,24 +226,23 @@ export const executeExternalAction = action({
             newStatus: "completed",
           });
 
-          await ctx.runAction(api.notion.syncRequestToNotion, { requestId });
+          await ctx.runAction(internal.notion.syncRequestToNotionInternal, { requestId });
           return { success: true, provider, url: slackUrl };
         } else {
-          // Slack Integration fallback/simulation
           const slackUrl = "https://slack.com/app_redirect?channel=finance-approvals";
           await ctx.runMutation(internal.externalActions.recordExternalActionResult, {
             requestId,
-            provider,
+            provider: `${provider} (Simulated)`,
             success: true,
             url: slackUrl,
             newStatus: "completed",
           });
 
-          await ctx.runAction(api.notion.syncRequestToNotion, { requestId });
+          await ctx.runAction(internal.notion.syncRequestToNotionInternal, { requestId });
           return { success: true, provider, url: slackUrl };
         }
       } catch (err: unknown) {
-        const errorMsg = err instanceof Error ? err.message : String(err);
+        const errorMsg = truncateErrorMessage(err);
         await ctx.runMutation(internal.externalActions.recordExternalActionResult, {
           requestId,
           provider,
@@ -221,7 +251,7 @@ export const executeExternalAction = action({
           newStatus: "action_failed",
         });
 
-        await ctx.runAction(api.notion.syncRequestToNotion, { requestId });
+        await ctx.runAction(internal.notion.syncRequestToNotionInternal, { requestId });
         return { success: false, provider, error: errorMsg };
       }
     } else {
@@ -231,7 +261,11 @@ export const executeExternalAction = action({
 
       try {
         if (calWebhook) {
-          const res = await fetch(calWebhook, {
+          if (!isValidHttpsWebhookUrl(calWebhook)) {
+            throw new Error("Invalid GOOGLE_CALENDAR_WEBHOOK_URL configuration (must be an HTTPS URL).");
+          }
+
+          const res = await fetchWithTimeout(calWebhook, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -254,24 +288,23 @@ export const executeExternalAction = action({
             newStatus: "completed",
           });
 
-          await ctx.runAction(api.notion.syncRequestToNotion, { requestId });
+          await ctx.runAction(internal.notion.syncRequestToNotionInternal, { requestId });
           return { success: true, provider, url: calUrl };
         } else {
-          // Google Calendar Integration fallback/simulation
           const calUrl = "https://calendar.google.com/calendar/r";
           await ctx.runMutation(internal.externalActions.recordExternalActionResult, {
             requestId,
-            provider,
+            provider: `${provider} (Simulated)`,
             success: true,
             url: calUrl,
             newStatus: "completed",
           });
 
-          await ctx.runAction(api.notion.syncRequestToNotion, { requestId });
+          await ctx.runAction(internal.notion.syncRequestToNotionInternal, { requestId });
           return { success: true, provider, url: calUrl };
         }
       } catch (err: unknown) {
-        const errorMsg = err instanceof Error ? err.message : String(err);
+        const errorMsg = truncateErrorMessage(err);
         await ctx.runMutation(internal.externalActions.recordExternalActionResult, {
           requestId,
           provider,
@@ -280,7 +313,7 @@ export const executeExternalAction = action({
           newStatus: "action_failed",
         });
 
-        await ctx.runAction(api.notion.syncRequestToNotion, { requestId });
+        await ctx.runAction(internal.notion.syncRequestToNotionInternal, { requestId });
         return { success: false, provider, error: errorMsg };
       }
     }

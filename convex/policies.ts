@@ -1,6 +1,7 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 import { getCallerTenantId, requireRole, requireUser } from "./lib/tenant";
+import { requireNonEmptyText } from "./lib/validation";
 
 /** All policies in the caller's tenant (admin/HR). */
 export const listByTenant = query({
@@ -44,7 +45,7 @@ export const create = mutation({
 
     return await ctx.db.insert("policies", {
       tenantId: caller.tenantId!,
-      type,
+      type: requireNonEmptyText(type, "Policy type", 50),
       rules,
       active: active ?? false,
     });

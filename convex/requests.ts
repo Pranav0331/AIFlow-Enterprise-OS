@@ -1,8 +1,8 @@
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import { v } from "convex/values";
-//import { api, internal, api } from "./_generated/api";
-import { api, internal } from "./_generated/api";
-import { getCallerTenantId, requireRole, requireUser } from "./lib/tenant";
+import { internal } from "./_generated/api";
+import { requireRole, requireUser } from "./lib/tenant";
+import { sanitizeOptionalText, validateRequestAmount } from "./lib/validation";
 import type { Doc } from "./_generated/dataModel";
 
 const reasoningEntryValidator = v.object({
@@ -22,13 +22,19 @@ async function filterRequestsForCaller(
   }
 
   if (caller.role === "manager") {
-    if (!caller.departmentId) return [];
+    if (!caller.departmentId) {
+      return requests.filter((r) => r.managerId === caller._id);
+    }
     const deptMembers = await ctx.db
       .query("users")
       .withIndex("by_department", (q) => q.eq("departmentId", caller.departmentId!))
       .collect();
-    const memberIds = new Set(deptMembers.map((u) => u._id));
-    return requests.filter((r) => memberIds.has(r.employeeId));
+    const memberIds = new Set(
+      deptMembers.filter((u) => u.tenantId === caller.tenantId).map((u) => u._id)
+    );
+    return requests.filter(
+      (r) => r.managerId === caller._id || memberIds.has(r.employeeId)
+    );
   }
 
   return requests;
@@ -51,22 +57,22 @@ export const listScoped = query({
   },
 });
 
-/** All requests in the caller's tenant (admin/HR use listScoped too). */
+/** All requests in the caller's tenant (admin/HR only). */
 export const listByTenant = query({
   args: {},
   handler: async (ctx) => {
-    const tenantId = await getCallerTenantId(ctx);
-    if (!tenantId) return [];
+    const caller = await requireRole(ctx, ["admin", "hr"]).catch(() => null);
+    if (!caller?.tenantId) return [];
 
     return await ctx.db
       .query("requests")
-      .withIndex("by_tenant", (q) => q.eq("tenantId", tenantId))
+      .withIndex("by_tenant", (q) => q.eq("tenantId", caller.tenantId!))
       .order("desc")
       .collect();
   },
 });
 
-/** Employee: creates a new request for themselves. */
+/** Employee/Manager: creates a new request for themselves. */
 export const create = mutation({
   args: {
     type: v.union(
@@ -86,6 +92,17 @@ export const create = mutation({
     const caller = await requireUser(ctx);
     if (!caller.tenantId) throw new Error("Not part of a company workspace");
 
+    if (departmentId !== undefined) {
+      const dept = await ctx.db.get(departmentId);
+      if (!dept || dept.tenantId !== caller.tenantId) {
+        throw new Error("Department not found in your company");
+      }
+    }
+
+    const validatedTitle = sanitizeOptionalText(title, "Title", 160);
+    const validatedDescription = sanitizeOptionalText(description, "Description", 2000);
+    const validatedAmount = validateRequestAmount(amount);
+
     const deptId = departmentId ?? caller.departmentId;
     const mgrId = caller.managerId;
 
@@ -95,16 +112,16 @@ export const create = mutation({
       departmentId: deptId,
       managerId: mgrId,
       type,
-      title,
-      amount,
-      description,
+      title: validatedTitle,
+      amount: validatedAmount,
+      description: validatedDescription,
       status: "policy_review",
       createdAt: Date.now(),
       reasoningLog: [],
     });
 
     await ctx.scheduler.runAfter(0, internal.agentWorkflow.processRequestWorkflow, { requestId });
-    await ctx.scheduler.runAfter(0, api.notion.syncRequestToNotion, { requestId });
+    await ctx.scheduler.runAfter(0, internal.notion.syncRequestToNotionInternal, { requestId });
 
     return requestId;
   },
@@ -144,8 +161,7 @@ export const listForManagerDepartment = query({
           if (u._id === caller._id) return false;
           const isDirectlyAssigned = u.managerId === caller._id;
           const isInSameDepartment = Boolean(caller.departmentId && u.departmentId === caller.departmentId);
-          const isUnassignedEmployee = !u.managerId && u.role === "employee";
-          return isDirectlyAssigned || isInSameDepartment || isUnassignedEmployee;
+          return isDirectlyAssigned || isInSameDepartment;
         })
         .map((u) => u._id)
     );
@@ -159,9 +175,11 @@ export const listForManagerDepartment = query({
 
     return tenantRequests.filter((r) => {
       if (r.tenantId !== caller.tenantId) return false;
+      if (caller.role === "admin" || caller.role === "hr") return true;
+      if (r.employeeId === caller._id) return false;
       const isAssigned = r.managerId === caller._id || teamMemberIds.has(r.employeeId);
-      const isDeptFallback = caller.departmentId && r.departmentId === caller.departmentId;
-      return isAssigned || isDeptFallback || !r.managerId;
+      const isDeptFallback = Boolean(caller.departmentId && r.departmentId === caller.departmentId);
+      return isAssigned || isDeptFallback;
     });
   },
 });
@@ -193,12 +211,31 @@ export const setStatus = mutation({
       throw new Error("Request not found in your company");
     }
 
+    if (caller.role === "manager" && request.employeeId === caller._id) {
+      throw new Error("Managers cannot approve or reject their own requests");
+    }
+
+    if (caller.role === "manager") {
+      const targetEmployee = await ctx.db.get(request.employeeId);
+      const isDirectReport =
+        request.managerId === caller._id || targetEmployee?.managerId === caller._id;
+      const isSameDepartment = Boolean(
+        caller.departmentId &&
+          (request.departmentId === caller.departmentId ||
+            targetEmployee?.departmentId === caller.departmentId)
+      );
+      if (!isDirectReport && !isSameDepartment) {
+        throw new Error("Not authorized to update requests outside your team");
+      }
+    }
+
+    const sanitizedReason = sanitizeOptionalText(reason, "Reason", 1000);
     const reasoningLog = [...(request.reasoningLog ?? [])];
-    if (reason) {
+    if (sanitizedReason) {
       reasoningLog.push({
         agent: `Manager (${caller.name ?? "Manager"})`,
         decision: status.toUpperCase(),
-        reasoning: reason,
+        reasoning: sanitizedReason,
         timestamp: Date.now(),
       });
     }
@@ -213,12 +250,12 @@ export const setStatus = mutation({
 
     await ctx.db.insert("auditLogs", {
       tenantId: caller.tenantId!,
-      action: `${caller.name ?? "Manager"} marked request '${request.title || request.type}' as ${status}${reason ? `: ${reason}` : ""}`,
+      action: `${caller.name ?? "Manager"} marked request '${request.title || request.type}' as ${status}${sanitizedReason ? `: ${sanitizedReason}` : ""}`,
       actorId: caller._id,
       createdAt: Date.now(),
     });
 
-    await ctx.scheduler.runAfter(0, api.notion.syncRequestToNotion, { requestId });
+    await ctx.scheduler.runAfter(0, internal.notion.syncRequestToNotionInternal, { requestId });
   },
 });
 

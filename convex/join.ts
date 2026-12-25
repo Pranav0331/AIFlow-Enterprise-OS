@@ -24,6 +24,9 @@ export const joinWithCode = mutation({
     }
 
     const normalized = code.trim().toUpperCase();
+    if (!normalized) {
+      throw new Error("Company code is required");
+    }
     const tenant = await ctx.db
       .query("tenants")
       .withIndex("by_join_code", (q) => q.eq("joinCode", normalized))

@@ -2,10 +2,15 @@ import type { QueryCtx } from "../_generated/server";
 
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
-function randomCode(length: number): string {
+/**
+ * Generates a random join code using Web Crypto CSPRNG instead of Math.random().
+ */
+export function randomCode(length: number): string {
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
   let result = "";
   for (let i = 0; i < length; i++) {
-    result += ALPHABET[Math.floor(Math.random() * ALPHABET.length)];
+    result += ALPHABET[bytes[i] % ALPHABET.length];
   }
   return result;
 }
@@ -15,8 +20,10 @@ function randomCode(length: number): string {
  * that is unique across all tenants.
  */
 export async function generateUniqueJoinCode(ctx: QueryCtx): Promise<string> {
+  const lengthBytes = new Uint8Array(1);
   for (let attempt = 0; attempt < 10; attempt++) {
-    const length = 6 + Math.floor(Math.random() * 3);
+    crypto.getRandomValues(lengthBytes);
+    const length = 6 + (lengthBytes[0] % 3);
     const candidate = randomCode(length);
     const existing = await ctx.db
       .query("tenants")

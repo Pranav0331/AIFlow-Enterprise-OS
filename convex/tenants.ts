@@ -3,6 +3,7 @@ import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 import { generateUniqueJoinCode } from "./lib/codes";
 import { requireRole, getCallerTenantId } from "./lib/tenant";
+import { requireNonEmptyText } from "./lib/validation";
 
 /** Returns the authenticated caller's tenant doc (e.g. name, plan), or null if unassigned/unauthenticated. */
 export const current = query({
@@ -35,15 +36,16 @@ export const createCompany = mutation({
       throw new Error("This account already belongs to a company");
     }
 
+    const validatedCompanyName = requireNonEmptyText(companyName, "Company name", 120);
+    const exactName = requireNonEmptyText(name, "Name", 120);
+
     const joinCode = await generateUniqueJoinCode(ctx);
     const tenantId = await ctx.db.insert("tenants", {
-      name: companyName,
+      name: validatedCompanyName,
       joinCode,
       plan: "free",
       createdAt: Date.now(),
     });
-
-    const exactName = name.trim();
 
     await ctx.db.patch(userId, {
       name: exactName,
@@ -55,7 +57,7 @@ export const createCompany = mutation({
 
     await ctx.db.insert("auditLogs", {
       tenantId,
-      action: `Company "${companyName}" created`,
+      action: `Company "${validatedCompanyName}" created`,
       actorId: userId,
       createdAt: Date.now(),
     });

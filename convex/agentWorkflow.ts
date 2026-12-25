@@ -1,6 +1,8 @@
 import { internalAction, internalMutation } from "./_generated/server";
 import { v } from "convex/values";
-import { internal, api } from "./_generated/api";
+import { internal } from "./_generated/api";
+import { fetchWithTimeout } from "./lib/http";
+import { hasAgentConflict } from "./lib/validation";
 
 const GEMINI_API_URL =
   "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent";
@@ -17,9 +19,12 @@ async function callGemini(prompt: string): Promise<{ decision: "APPROVE" | "REJE
   }
 
   try {
-    const response = await fetch(`${GEMINI_API_URL}?key=${apiKey}`, {
+    const response = await fetchWithTimeout(GEMINI_API_URL, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey,
+      },
       body: JSON.stringify({
         contents: [
           {
@@ -432,17 +437,7 @@ Following text MUST provide a concise financial justification referencing '${req
     }
 
     // --- STEP 4: System Synthesizer & Conflict Resolution ---
-    const activeDecisions: string[] = [policyDecision];
-    if (itDecision) activeDecisions.push(itDecision);
-    if (financeDecision) activeDecisions.push(financeDecision);
-
-    const hasRejectOrFlagOrReview =
-      activeDecisions.includes("REJECT") ||
-      activeDecisions.includes("FLAG") ||
-      activeDecisions.includes("REVIEW");
-
-    const hasApprove = activeDecisions.includes("APPROVE");
-    const isConflict = hasRejectOrFlagOrReview && hasApprove;
+    const isConflict = hasAgentConflict([policyDecision, itDecision ?? undefined, financeDecision ?? undefined]);
 
     if (isConflict) {
       const summaryText = `Policy: ${policyDecision}, IT: ${itDecision ?? "N/A"}, Finance: ${financeDecision ?? "N/A"}`;
@@ -463,7 +458,7 @@ Following text MUST provide a concise financial justification referencing '${req
       });
     }
 
-    // Schedule Notion Audit Sync
-    await ctx.scheduler.runAfter(0, api.notion.syncRequestToNotion, { requestId });
+    // Schedule Notion Audit Sync via internal action
+    await ctx.scheduler.runAfter(0, internal.notion.syncRequestToNotionInternal, { requestId });
   },
 });

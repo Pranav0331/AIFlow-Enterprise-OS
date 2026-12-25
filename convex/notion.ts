@@ -1,7 +1,9 @@
-import { action, internalMutation, internalQuery, query } from "./_generated/server";
+import { action, internalAction, internalMutation, internalQuery, query } from "./_generated/server";
 import { v } from "convex/values";
 import { internal, api } from "./_generated/api";
 import { requireRole } from "./lib/tenant";
+import { fetchWithTimeout } from "./lib/http";
+import { truncateErrorMessage } from "./lib/validation";
 
 interface ReasoningEntry {
   agent: string;
@@ -57,8 +59,39 @@ export const getRequestDetailsForNotion = internalQuery({
   },
 });
 
-/** Public action to sync or update a single request in Notion. */
+/** Internal query verifying the caller is admin/hr/manager and owns the request's tenant. */
+export const verifyRequestAccess = internalQuery({
+  args: { requestId: v.id("requests") },
+  handler: async (ctx, { requestId }) => {
+    const caller = await requireRole(ctx, ["admin", "hr", "manager"]);
+    const request = await ctx.db.get(requestId);
+    if (!request || request.tenantId !== caller.tenantId) {
+      throw new Error("Request not found in your company");
+    }
+    return { requestId: request._id, tenantId: caller.tenantId! };
+  },
+});
+
+/** Internal query verifying caller has admin/hr/manager privileges for bulk actions. */
+export const verifyBulkSyncAccess = internalQuery({
+  args: {},
+  handler: async (ctx) => {
+    const caller = await requireRole(ctx, ["admin", "hr", "manager"]);
+    return { tenantId: caller.tenantId! };
+  },
+});
+
+/** Public action to sync or update a single request in Notion (admin/hr/manager, same tenant). */
 export const syncRequestToNotion = action({
+  args: { requestId: v.id("requests") },
+  handler: async (ctx, { requestId }): Promise<{ success: boolean; error?: string; pageUrl?: string }> => {
+    await ctx.runQuery(internal.notion.verifyRequestAccess, { requestId });
+    return await ctx.runAction(internal.notion.syncRequestToNotionInternal, { requestId });
+  },
+});
+
+/** Internal action performing the Notion API sync (scheduled by backend mutations/workflows). */
+export const syncRequestToNotionInternal = internalAction({
   args: { requestId: v.id("requests") },
   handler: async (ctx, { requestId }): Promise<{ success: boolean; error?: string; pageUrl?: string }> => {
     const apiKey = process.env.NOTION_API_KEY;
@@ -263,7 +296,7 @@ export const syncRequestToNotion = action({
 
       if (pageId) {
         // UPDATE existing Notion page
-        response = await fetch(`https://api.notion.com/v1/pages/${pageId}`, {
+        response = await fetchWithTimeout(`https://api.notion.com/v1/pages/${encodeURIComponent(pageId)}`, {
           method: "PATCH",
           headers: {
             Authorization: `Bearer ${apiKey}`,
@@ -274,7 +307,7 @@ export const syncRequestToNotion = action({
         });
       } else {
         // CREATE new Notion page
-        response = await fetch("https://api.notion.com/v1/pages", {
+        response = await fetchWithTimeout("https://api.notion.com/v1/pages", {
           method: "POST",
           headers: {
             Authorization: `Bearer ${apiKey}`,
@@ -299,7 +332,7 @@ export const syncRequestToNotion = action({
           // errorText is not valid JSON; fall back to the raw text above.
         }
 
-        const fullErr = `Notion API Error ${response.status}: ${parsedMessage}`;
+        const fullErr = truncateErrorMessage(`Notion API Error ${response.status}: ${parsedMessage}`);
         await ctx.runMutation(internal.notion.updateNotionSyncStatus, {
           requestId,
           status: "failed",
@@ -322,7 +355,7 @@ export const syncRequestToNotion = action({
 
       return { success: true, pageUrl: newPageUrl };
     } catch (err: unknown) {
-      const errorMsg = err instanceof Error ? err.message : String(err ?? "");
+      const errorMsg = truncateErrorMessage(err);
       await ctx.runMutation(internal.notion.updateNotionSyncStatus, {
         requestId,
         status: "failed",
@@ -376,11 +409,12 @@ export const listAuditTrail = query({
 export const syncAllTenantRequests = action({
   args: {},
   handler: async (ctx) => {
+    await ctx.runQuery(internal.notion.verifyBulkSyncAccess, {});
     const requests = await ctx.runQuery(api.notion.listAuditTrail);
     const results: Array<{ requestId: string; success: boolean; error?: string; pageUrl?: string }> = [];
 
     for (const req of requests) {
-      const res = await ctx.runAction(api.notion.syncRequestToNotion, { requestId: req._id });
+      const res = await ctx.runAction(internal.notion.syncRequestToNotionInternal, { requestId: req._id });
       results.push({ requestId: req._id, ...res });
     }
 
