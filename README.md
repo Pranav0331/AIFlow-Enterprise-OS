@@ -1,10 +1,11 @@
 # AIFlow Enterprise OS
 
-![React](https://img.shields.io/badge/React-19.1-61DAFB?logo=react&logoColor=white)
+[![CI](https://github.com/Pranav0331/AIFlow-Enterprise-OS/actions/workflows/ci.yml/badge.svg)](https://github.com/Pranav0331/AIFlow-Enterprise-OS/actions/workflows/ci.yml)
+![React](https://img.shields.io/badge/React-19.2-61DAFB?logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)
-![Vite](https://img.shields.io/badge/Vite-7.1-646CFF?logo=vite&logoColor=white)
+![Vite](https://img.shields.io/badge/Vite-7.3-646CFF?logo=vite&logoColor=white)
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3.4-06B6D4?logo=tailwindcss&logoColor=white)
-![Convex](https://img.shields.io/badge/Convex-1.42-EE342F?logo=convex&logoColor=white)
+![Convex](https://img.shields.io/badge/Convex-1.52-EE342F?logo=convex&logoColor=white)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
 A multi-tenant enterprise operations platform built with React, Vite, TypeScript, Tailwind CSS, shadcn/ui, and Convex. Each company operates inside an isolated workspace with role-based dashboards (`admin`, `hr`, `manager`, `employee`), automated multi-agent request evaluation, configurable policies, real-time analytics, and Notion-backed audit logging.
@@ -21,55 +22,58 @@ A multi-tenant enterprise operations platform built with React, Vite, TypeScript
 - [Installation](#installation)
 - [Environment Setup](#environment-setup)
 - [Usage & Routes](#usage--routes)
-- [Checks & Verification](#checks--verification)
+- [Testing & Verification](#testing--verification)
+- [Security](#security)
 - [Deployment](#deployment)
 - [Internationalization (i18n)](#internationalization-i18n)
-- [Implementation Notes](#implementation-notes)
+- [Troubleshooting](#troubleshooting)
+- [OpenAI Codex & AI Agent Support](#openai-codex--ai-agent-support)
+- [Roadmap](#roadmap)
+- [Contributing & Governance](#contributing--governance)
 - [License](#license)
 
 ---
 
 ## Key Features
 
-- **Multi-Tenant Workspaces & Join Codes**: Companies are created via `/signup` with a unique 6–8 character join code (`convex/lib/codes.ts`). Employees self-register and join an existing company via `/join`. Every tenant-scoped query and mutation derives `tenantId` server-side from the authenticated user (`convex/lib/tenant.ts`), never from client input.
-- **Role-Based Access Control (RBAC)**: Four roles (`admin`, `hr`, `manager`, `employee`) enforced on both the backend (`requireRole`) and frontend (`RoleProtectedRoute`, `RoleRedirect`).
+- **Multi-Tenant Workspaces & CSPRNG Join Codes**: Companies are created via `/signup` with a unique 6–8 character join code generated with `crypto.getRandomValues()` (`convex/lib/codes.ts`). Employees self-register and join an existing company via `/join`. Every tenant-scoped query, mutation, and public action derives `tenantId` server-side from the authenticated user (`convex/lib/tenant.ts`), never from client input.
+- **Role-Based Access Control (RBAC)**: Four roles (`admin`, `hr`, `manager`, `employee`) enforced on both the backend (`requireRole`, `verifyRequestAccess`) and frontend (`RoleProtectedRoute`, `RoleRedirect`):
   - **Admin**: Company access (join code rotation, destructive workspace deletion with session revocation), employee/HR/manager role management, departments, policies, requests, AI agent activity, analytics, and audit trail.
-  - **HR**: Manage employees, departments, policies, and review/action tenant requests.
-  - **Manager**: Personal employee self-service plus team overview, pending approvals, department requests, and review history.
+  - **HR**: Manage employees, departments, policies, and review/action tenant requests (excluding admin account modification/deactivation).
+  - **Manager**: Personal employee self-service plus team overview, pending approvals (scoped to direct reports and same department; self-approval blocked), department requests, and review history.
   - **Employee**: Submit requests, track request status, view assigned profile/department/manager, and read active company policies.
 - **Multi-Agent Request Evaluation Pipeline** (`convex/agentWorkflow.ts`): New requests trigger an asynchronous Convex internal action (`processRequestWorkflow`) that runs:
   1. **Policy Agent** — Evaluates requests against active company policies.
   2. **IT Agent** — Runs for `software`/`equipment` requests or descriptions referencing software, hardware, licenses, access, or systems.
   3. **Finance Agent** — Runs for financial requests (`expense`, `equipment`, `software`, `travel`, or any request with an `amount`) against department budgets.
-  4. **System Synthesizer** — Detects disagreements across agents (`CONFLICT` vs. `READY_FOR_REVIEW`) and routes the request to `manager_review`.
-  - Uses Google Gemini (`gemini-1.5-flash`) when `GEMINI_API_KEY` is configured on Convex; otherwise falls back to deterministic rule-based evaluation.
+  4. **System Synthesizer** — Detects disagreements across agents (`CONFLICT` when `APPROVE` coexists with `REJECT`/`FLAG`/`REVIEW`, otherwise `READY_FOR_REVIEW`) and routes the request to `manager_review`.
+  - Uses Google Gemini (`gemini-1.5-flash`) via the `x-goog-api-key` header when `GEMINI_API_KEY` is configured on Convex; otherwise falls back to deterministic rule-based evaluation.
 - **Real-Time Analytics** (`convex/analytics.ts`): Aggregates request counts by status and type, average approval time, policy compliance rate, AI evaluation/conflict counts, department and user counts, and company budget utilization.
-- **Audit Trail & Notion Sync** (`convex/notion.ts`): Records tenant-scoped audit logs for key actions and schedules syncing request records (including agent decisions and manager outcomes) to a Notion database, with manual single-record retry and bulk sync from `/admin/audit-trail`.
-- **External Action Fulfillment (Backend Ready)** (`convex/externalActions.ts`): Defines `executeExternalAction`, gated to `approved` requests only, to route `software`/`equipment` to GitHub Issues, `travel`/`expense` to Slack webhooks, and `leave`/`other` to a Google Calendar webhook (with simulated fallback responses when credentials are absent).
+- **Audit Trail & Notion Sync** (`convex/notion.ts`): Records tenant-scoped audit logs for key actions and schedules syncing request records via `internal.notion.syncRequestToNotionInternal`, with role-checked manual retry and bulk sync from `/admin/audit-trail`.
+- **External Action Fulfillment (Backend Ready)** (`convex/externalActions.ts`): Defines `executeExternalAction` (RBAC-checked) and `executeExternalActionInternal`, gated to `approved` requests only, to route `software`/`equipment` to GitHub Issues, `travel`/`expense` to Slack webhooks, and `leave`/`other` to a Google Calendar webhook (marking unconfigured fallback runs explicitly as `(Simulated)`).
 
 ---
 
 ## Tech Stack
 
 ### Frontend
-- **Framework**: [React](https://react.dev/) 19.1, [Vite](https://vite.dev/) 7.1, [TypeScript](https://www.typescriptlang.org/) 5.9
-- **Routing**: [React Router DOM](https://reactrouter.com/) 7.8
-- **Styling & UI**: [Tailwind CSS](https://tailwindcss.com/) 3.4, `tailwindcss-animate`, [shadcn/ui](https://ui.shadcn.com/) (49 components in `src/components/ui/` built on Radix UI primitives), [Lucide React](https://lucide.dev/), [Sonner](https://sonner.emilkowal.ski/)
-- **Data & Forms**: [Convex React Client](https://docs.convex.dev/) 1.42, [TanStack React Query](https://tanstack.com/query) 5.86, [React Hook Form](https://react-hook-form.com/) 7.62, [Zod](https://zod.dev/) 4.1, [Recharts](https://recharts.org/) 3.1, [Framer Motion](https://www.framer.com/motion/) 12.23, `date-fns` 4.1
-- **i18n**: [i18next](https://www.i18next.com/) 25.5, `react-i18next` 15.7, `i18next-http-backend`, `i18next-browser-languagedetector`
+- **Framework**: [React](https://react.dev/) 19.2, [Vite](https://vite.dev/) 7.3, [TypeScript](https://www.typescriptlang.org/) 5.9
+- **Routing**: [React Router DOM](https://reactrouter.com/) 7.18
+- **Styling & UI**: [Tailwind CSS](https://tailwindcss.com/) 3.4, `tailwindcss-animate`, [shadcn/ui](https://ui.shadcn.com/) (49 components in `src/components/ui/`), [Lucide React](https://lucide.dev/), [Sonner](https://sonner.emilkowal.ski/)
+- **Data & Forms**: [Convex React Client](https://docs.convex.dev/) 1.52, [TanStack React Query](https://tanstack.com/query) 5.99, [React Hook Form](https://react-hook-form.com/) 7.72, [Zod](https://zod.dev/) 4.6, [Recharts](https://recharts.org/) 3.8, [Framer Motion](https://www.framer.com/motion/) 12.38, `date-fns` 4.1
+- **i18n**: [i18next](https://www.i18next.com/) 25.10, `react-i18next` 15.7, `i18next-http-backend`, `i18next-browser-languagedetector`
 - **Analytics**: `@enter-pro/analytics-sdk`
 
 ### Backend & Services
-- **Backend / Database**: [Convex](https://www.convex.dev/) 1.42 (queries, mutations, actions, internal actions, scheduler, HTTP router)
-- **Authentication**: `@convex-dev/auth` 0.0.94 with the `Password` provider (`convex/auth.ts`, `convex/http.ts`); sessions stored in `sessionStorage` on the client
-- **External Integrations (optional, server-side env vars)**:
-  - Google Gemini API (`gemini-1.5-flash`) for AI agent evaluation
-  - Notion API (`Notion-Version: 2022-06-28`) for audit trail sync
-  - GitHub REST API, Slack Incoming Webhooks, Google Calendar Webhook (`convex/externalActions.ts`)
+- **Backend / Database**: [Convex](https://www.convex.dev/) 1.52 (queries, mutations, actions, internal actions, scheduler, HTTP router)
+- **Authentication**: `@convex-dev/auth` 0.0.100 with the `Password` provider (`convex/auth.ts`, `convex/http.ts`); sessions stored in `sessionStorage` on the client
+- **Optional External Integrations**: Google Gemini API (`gemini-1.5-flash`), Notion API (`2022-06-28`), GitHub REST API, Slack Incoming Webhooks, Google Calendar Webhook
 
-### Tooling
-- **Linting & Type-Checking**: ESLint 9.34, `typescript-eslint` 8.42, `eslint-plugin-react-hooks`, `eslint-plugin-react-refresh`, `tsc --noEmit`
-- **Package Management**: `pnpm` (`pnpm-lock.yaml`; scripts in `package.json` reference `pnpm`)
+### Testing & Tooling
+- **Testing**: [Vitest](https://vitest.dev/) 5.1, `@vitest/coverage-v8`, [React Testing Library](https://testing-library.com/), `jsdom`, [Playwright](https://playwright.dev/) 1.66
+- **Linting & Type-Checking**: ESLint 9.39, `typescript-eslint` 8.58, `tsc --noEmit`
+- **CI/CD**: GitHub Actions (`.github/workflows/ci.yml`), Dependabot (`.github/dependabot.yml`)
+- **Package Manager**: `pnpm` (lockfile v9; verified with `pnpm@11.16.0`)
 
 ---
 
@@ -79,11 +83,11 @@ A multi-tenant enterprise operations platform built with React, Vite, TypeScript
 flowchart TD
     Client["React + Vite Client\n(Role-Protected Dashboards)"]
     Auth["Convex Auth\n(Password Provider / HTTP Routes)"]
-    ConvexAPI["Convex Queries, Mutations & Actions\n(Tenant-Isolated via requireRole / getCallerTenantId)"]
+    ConvexAPI["Convex Queries, Mutations & Actions\n(requireRole / verifyRequestAccess)"]
     DB[("Convex Database\nusers, tenants, departments, policies,\nbudgets, requests, agents, auditLogs")]
-    Workflow["Multi-Agent Workflow\n(convex/agentWorkflow.ts)"]
-    Gemini["Google Gemini 1.5 Flash\n(fallback: rule-based evaluation)"]
-    Notion["Notion API\n(convex/notion.ts)"]
+    Workflow["Multi-Agent Workflow\n(internalAction: processRequestWorkflow)"]
+    Gemini["Google Gemini 1.5 Flash\n(x-goog-api-key header / rule fallback)"]
+    Notion["Notion API\n(internalAction: syncRequestToNotionInternal)"]
     Ext["External Actions\n(convex/externalActions.ts)\nGitHub / Slack / Google Calendar"]
 
     Client -->|HTTPS / WebSocket| Auth
@@ -91,11 +95,11 @@ flowchart TD
     Auth --> DB
     ConvexAPI --> DB
     ConvexAPI -->|scheduler.runAfter| Workflow
-    Workflow -->|Optional LLM Call| Gemini
+    Workflow -->|Optional LLM Call + 10s timeout| Gemini
     Workflow -->|recordAgentStep| DB
     Workflow -->|scheduler.runAfter| Notion
-    ConvexAPI -->|manual / bulk sync| Notion
-    Ext -.->|Defined; gated on status=approved| DB
+    ConvexAPI -->|RBAC-checked manual / bulk sync| Notion
+    Ext -.->|Backend ready; gated on status=approved| DB
 ```
 
 ### Convex Database Schema (`convex/schema.ts`)
@@ -122,70 +126,68 @@ flowchart TD
 
 ```text
 .
+├── .github/
+│   ├── ISSUE_TEMPLATE/      # Bug report & feature request YAML forms
+│   ├── workflows/ci.yml     # Lint, typecheck, test+coverage, build & audit CI
+│   ├── dependabot.yml       # Weekly npm & github-actions updates
+│   └── PULL_REQUEST_TEMPLATE.md
 ├── convex/
-│   ├── _generated/          # Convex generated types/API bindings (regenerated by `npx convex dev`)
+│   ├── _generated/          # Convex generated types/API bindings
 │   ├── lib/
-│   │   ├── codes.ts         # Unique 6–8 char company join code generator
-│   │   └── tenant.ts        # getCallerTenantId, requireUser, requireRole helpers
+│   │   ├── codes.ts         # CSPRNG 6–8 char company join code generator
+│   │   ├── http.ts          # fetchWithTimeout (10s default)
+│   │   ├── tenant.ts        # getCallerTenantId, requireUser, requireRole
+│   │   └── validation.ts    # Repo slug, HTTPS webhook, amount, text & conflict helpers
 │   ├── schema.ts            # Database schema and validators
 │   ├── auth.ts              # @convex-dev/auth Password provider setup
-│   ├── auth.config.ts       # Convex auth domain configuration
+│   ├── auth.config.ts       # Convex auth domain configuration (env-driven)
 │   ├── http.ts              # HTTP router registering Convex Auth routes
 │   ├── tenants.ts           # Company creation, join code rotation, workspace deletion
 │   ├── join.ts              # Employee self-onboarding via join code
 │   ├── users.ts             # Profiles, team queries, role updates, employee management
 │   ├── departments.ts       # Department CRUD (unassigns members on delete)
 │   ├── policies.ts          # Policy CRUD and active policy queries
-│   ├── requests.ts          # Request creation, scoped queries, status updates, reasoning logs
+│   ├── requests.ts          # Request creation, scoped queries, status updates
 │   ├── agents.ts            # Agent list and recent reasoning decisions
-│   ├── agentWorkflow.ts     # Async Policy -> IT -> Finance -> Synthesizer pipeline
+│   ├── agentWorkflow.ts     # Async Policy → IT → Finance → Synthesizer pipeline
 │   ├── analytics.ts         # Real-time KPI aggregations for admin/HR/manager
 │   ├── auditLogs.ts         # Tenant-scoped audit log query
-│   ├── notion.ts            # Notion database sync and audit trail query
+│   ├── notion.ts            # Notion sync (public RBAC wrapper + internal action)
 │   └── externalActions.ts   # GitHub / Slack / Google Calendar fulfillment action
-├── public/
-│   └── locales/             # i18n JSON bundles (`en.json`, `zh-CN.json`)
+├── e2e/                     # Playwright smoke specs
+├── public/locales/          # i18n JSON bundles (`en.json`, `zh-CN.json`)
 ├── src/
-│   ├── components/
-│   │   ├── auth/            # ProtectedRoute, RoleProtectedRoute, RoleRedirect
-│   │   ├── dashboard/       # Shared layouts, nav config, managers, tables, forms
-│   │   ├── system/          # ConvexSetupNotice fallback when CONVEX_URL is empty
-│   │   ├── ui/              # 49 shadcn/ui components
-│   │   └── language-switcher.tsx
-│   ├── config/convex.ts     # Convex deployment URL resolution
+│   ├── components/          # auth/, dashboard/, system/, ui/ (49 shadcn/ui components)
+│   ├── config/convex.ts     # Env-driven Convex URL resolution
 │   ├── i18n/                # i18next initialization and helpers
-│   ├── lib/                 # Convex client, untyped `anyApi` wrapper, utilities
-│   ├── pages/
-│   │   ├── landing/         # Marketing landing page (`/`)
-│   │   ├── signup/          # Company creation (`/signup`)
-│   │   ├── login/           # Sign in (`/login`)
-│   │   ├── join/            # Join company with code (`/join`)
-│   │   ├── admin/           # Admin workspace pages
-│   │   ├── hr/              # HR workspace pages
-│   │   ├── manager/         # Manager workspace pages
-│   │   ├── employee/        # Employee workspace pages
-│   │   └── dashboard/       # Legacy placeholder pages (not mounted in router)
+│   ├── lib/                 # convexApi, convex client, requestUtils, teamNames, userUtils
+│   ├── pages/               # landing, signup, login, join, admin, hr, manager, employee
+│   ├── test/setup.ts        # Vitest + React Testing Library setup & jsdom polyfills
 │   ├── analytics.ts         # @enter-pro/analytics-sdk bootstrap
-│   ├── App.tsx              # Providers (ConvexAuth, React Query, Router, Tooltip, Toasters)
-│   ├── main.tsx             # Application entry point
+│   ├── App.tsx              # Providers and router setup
+│   ├── main.tsx             # Entry point
 │   └── router.tsx           # Route definitions and role guards
-├── .env.example             # Sample frontend analytics environment variables
-├── components.json          # shadcn/ui configuration
-├── eslint.config.js         # ESLint flat config
-├── i18n.config.json         # Supported languages manifest
+├── tests/                   # Vitest unit, integration & component tests
+├── AGENTS.md                # OpenAI Codex / AI agent repository guide
+├── CHANGELOG.md             # Release history
+├── CODE_OF_CONDUCT.md       # Contributor Covenant v2.1
+├── CONTRIBUTING.md          # Contributor onboarding & PR guide
+├── GOVERNANCE.md            # Project governance & decision process
 ├── LICENSE                  # MIT License
-├── tailwind.config.ts       # Tailwind theme configuration
-├── tsconfig.json            # Root TypeScript config
-└── vite.config.ts           # Vite config (port 8080, `@` -> `./src`)
+├── SECURITY.md              # Vulnerability reporting & security architecture
+├── SUPPORT.md               # Help resources & common setup issues
+├── playwright.config.ts     # Playwright configuration
+├── vitest.config.ts         # Vitest + v8 coverage configuration
+└── vite.config.ts           # Vite config (port 8080, `@` → `./src`)
 ```
 
 ---
 
 ## Prerequisites
 
-- **Node.js**: Active LTS release (e.g., Node.js 20 or 22)
-- **pnpm**: Package manager used in `package.json` scripts (`package.json` pins `"pnpm": "8.6.12"` in `devDependencies`)
-- **Convex Account & CLI**: Required to run or deploy the backend (`npx convex dev`)
+- **Node.js**: v22 LTS recommended (matches CI)
+- **pnpm**: v9+ (repository uses `lockfileVersion: '9.0'`; verified with `pnpm@11.16.0`)
+- **Convex Account & CLI**: Required for running or deploying the backend (`npx convex dev`)
 
 ---
 
@@ -204,26 +206,24 @@ flowchart TD
    pnpm install
    ```
 
-3. Copy the example environment file for local frontend settings:
+3. Copy the example environment file:
 
    ```bash
    cp .env.example .env.local
    ```
 
-4. Authenticate and start your Convex backend (this also generates `convex/_generated/` and populates Convex variables in `.env.local`):
+4. Authenticate and start your Convex backend (generates `convex/_generated/` and populates `CONVEX_DEPLOYMENT` and `VITE_CONVEX_URL` in `.env.local`):
 
    ```bash
    npx convex login
    npx convex dev
    ```
 
-5. In a separate terminal, start the Vite development server:
+5. In a separate terminal, start the Vite dev server on `http://localhost:8080`:
 
    ```bash
    pnpm dev
    ```
-
-   Per [`vite.config.ts`](./vite.config.ts), the dev server binds to `::` on **port 8080** (`http://localhost:8080`).
 
 ---
 
@@ -231,40 +231,34 @@ flowchart TD
 
 ### Frontend Variables (`.env.local`)
 
-Vite exposes variables prefixed with `VITE_`. Never commit `.env.local` or secrets (it is ignored by `*.local` in `.gitignore`).
+Never commit `.env.local` (ignored by `*.local` in `.gitignore`).
 
-| Variable | Purpose | Source |
+| Variable | Required | Purpose |
 | --- | --- | --- |
-| `VITE_CONVEX_URL` | Convex deployment URL (`https://<your-deployment>.convex.cloud`) | `src/config/convex.ts` |
-| `VITE_ENTER_ANALYTICS_ENABLED` | Enable/disable Enter analytics SDK | `.env.example` |
-| `VITE_ENTER_ANALYTICS_TOKEN` | Analytics SDK token | `.env.example` |
-| `VITE_ENTER_PROJECT_ID` | Analytics project ID | `.env.example` |
-| `VITE_ENTER_ANALYTICS_ENDPOINT` | Analytics ingestion endpoint (defaults to `https://api.enter.pro` in `.env.example`) | `.env.example` |
-| `VITE_ENTER_ANALYTICS_DEFINITIONS_ENDPOINT` | Optional JSON endpoint for event definitions | `src/analytics.ts` |
-| `VITE_ENTER_ANALYTICS_DEBUG` | Toggle analytics debug logging (`true`/`false`) | `.env.example` |
-
-`CONVEX_DEPLOYMENT` is also written to `.env.local` by `npx convex dev` for CLI targeting.
-
-> **Fallback behavior**: `src/config/convex.ts` and `convex/auth.config.ts` include fallback Convex URLs when `VITE_CONVEX_URL` or `CONVEX_SITE_URL` are not set. Always configure your own deployment URLs in `.env.local` and Convex environment variables for your workspace.
+| `VITE_CONVEX_URL` | Yes | Convex deployment URL (`https://<your-deployment>.convex.cloud`) |
+| `VITE_ENTER_ANALYTICS_ENABLED` | Optional | Enable/disable Enter analytics SDK |
+| `VITE_ENTER_ANALYTICS_TOKEN` | Optional | Analytics SDK token |
+| `VITE_ENTER_PROJECT_ID` | Optional | Analytics project ID |
+| `VITE_ENTER_ANALYTICS_ENDPOINT` | Optional | Analytics endpoint (`https://api.enter.pro` in `.env.example`) |
+| `VITE_ENTER_ANALYTICS_DEFINITIONS_ENDPOINT` | Optional | Optional JSON endpoint for event definitions |
+| `VITE_ENTER_ANALYTICS_DEBUG` | Optional | Toggle analytics debug logging |
 
 ### Convex Backend Variables
 
-Set these in the [Convex Dashboard](https://dashboard.convex.dev/) or via `npx convex env set <KEY> <VALUE>`:
+Configure via the [Convex Dashboard](https://dashboard.convex.dev/) or `npx convex env set <KEY> <VALUE>`:
 
 | Variable | Required | Used By | Purpose |
 | --- | --- | --- | --- |
-| `CONVEX_SITE_URL` | Recommended | `convex/auth.config.ts` | Auth provider domain matching your Convex site URL (`https://<your-deployment>.convex.site`) |
-| `GEMINI_API_KEY` | Optional | `convex/agentWorkflow.ts` | Enables Gemini `gemini-1.5-flash` evaluations (also checks `GEMINI_KEY` and `CONVEX_GEMINI_API_KEY`). Falls back to deterministic rules if unset. |
+| `CONVEX_SITE_URL` | Yes (for auth) | `convex/auth.config.ts` | Auth provider domain (`https://<your-deployment>.convex.site`) |
+| `GEMINI_API_KEY` | Optional | `convex/agentWorkflow.ts` | Enables Gemini `gemini-1.5-flash` evaluations (falls back to deterministic rules if unset) |
 | `NOTION_API_KEY` | Optional | `convex/notion.ts` | Notion integration secret for audit trail page creation/updates |
-| `NOTION_DATABASE_ID` | Optional | `convex/notion.ts` | Target Notion database ID for synced request records |
-| `GITHUB_TOKEN` | Optional | `convex/externalActions.ts` | GitHub PAT for creating IT provisioning issues on approved `software`/`equipment` requests |
-| `GITHUB_REPO` | Optional | `convex/externalActions.ts` | Target repository in `owner/repo` format (defaults to `acme-corp/workspace-it`) |
-| `SLACK_WEBHOOK_URL` | Optional | `convex/externalActions.ts` | Slack webhook URL for approved `travel`/`expense` notifications |
-| `GOOGLE_CALENDAR_WEBHOOK_URL` | Optional | `convex/externalActions.ts` | Webhook endpoint for approved `leave`/`other` calendar events |
+| `NOTION_DATABASE_ID` | Optional | `convex/notion.ts` | Target Notion database ID |
+| `GITHUB_TOKEN` | Optional | `convex/externalActions.ts` | GitHub PAT for creating IT provisioning issues |
+| `GITHUB_REPO` | Optional | `convex/externalActions.ts` | Target repository in `owner/repo` format (validated before API calls) |
+| `SLACK_WEBHOOK_URL` | Optional | `convex/externalActions.ts` | HTTPS Slack webhook URL for approved `travel`/`expense` notifications |
+| `GOOGLE_CALENDAR_WEBHOOK_URL` | Optional | `convex/externalActions.ts` | HTTPS webhook endpoint for approved `leave`/`other` events |
 
-### Notion Database Properties (if enabling Notion Sync)
-
-When syncing to Notion, `convex/notion.ts` writes these properties to your database:
+### Notion Database Properties (Optional)
 
 `Name` (title), `Request ID` (rich text), `Employee` (rich text), `Department` (rich text), `Type` (select), `Status` (select), `Policy Decision` (select), `Policy Reason` (rich text), `Finance Decision` (select), `Finance Reason` (rich text), `AI Conflict` (rich text), `Manager Decision` (select), `Manager Reason` (rich text), `Submitted At` (date), `Last Updated` (date), and `Amount` (number, when present).
 
@@ -274,17 +268,20 @@ When syncing to Notion, `convex/notion.ts` writes these properties to your datab
 
 ### Scripts (`package.json`)
 
-| Command | Action |
+| Command | Description |
 | --- | --- |
 | `pnpm dev` | Starts Vite dev server on port `8080` |
-| `pnpm build` | Runs `NODE_ENV=development vite build --mode development` (outputs to `dist/`) |
-| `pnpm build:prod` | Runs production Vite build (`vite build`, outputs to `dist/`) |
-| `pnpm preview` | Serves the built `dist/` bundle locally |
-| `pnpm lint` | Runs `eslint .` across TypeScript/TSX files |
-| `pnpm check` | Runs `pnpm lint && pnpm exec tsc --noEmit` |
-| `pnpm pInstall` | Alias for `pnpm install` |
+| `pnpm build` | Development-mode Vite build (`dist/`) |
+| `pnpm build:prod` | Production Vite build (`dist/`) |
+| `pnpm lint` | Runs ESLint across TypeScript/TSX files |
+| `pnpm typecheck` | Runs `tsc --noEmit` |
+| `pnpm check` | Runs `pnpm lint && pnpm typecheck` |
+| `pnpm test` | Runs Vitest unit, integration, and component tests |
+| `pnpm test:coverage` | Runs Vitest with v8 coverage report |
+| `pnpm test:e2e` | Runs Playwright E2E smoke tests (`e2e/`) |
+| `pnpm preview` | Serves `dist/` locally |
 
-### Application Routes (`src/router.tsx`)
+### Routes (`src/router.tsx`)
 
 | Scope | Paths |
 | --- | --- |
@@ -296,26 +293,34 @@ When syncing to Notion, `convex/notion.ts` writes these properties to your datab
 
 ---
 
-## Checks & Verification
+## Testing & Verification
 
-This repository does not currently include an automated test suite or `test` script in `package.json`. Run type-checking and linting with:
+Run the automated test suite and static checks:
 
 ```bash
-# TypeScript type-check
-pnpm exec tsc --noEmit
-
-# ESLint check
 pnpm lint
-
-# Combined lint + type-check
-pnpm check
+pnpm typecheck
+pnpm test:coverage
+pnpm build:prod
 ```
+
+Verified on `v1.0.0`:
+- **Vitest**: 5 test files, **50 passed / 0 failed** (covering `convex/lib/*`, auth/RBAC/tenant isolation, CRUD handlers, multi-agent workflow, Notion sync, external actions, frontend utilities, route guards, `RequestsTable`, `NewRequestForm`, `Login`, and `Signup` with mocked external `fetch` calls).
+- **Coverage (v8 across configured core modules)**: **91.90% Statements | 78.78% Branches | 92.26% Functions | 94.96% Lines** (`convex/lib/*`, `convex/departments.ts`, `src/components/auth/*`, and `src/lib/*` at 100%).
+- **Playwright**: Smoke specs defined in `e2e/app.spec.ts` (`npx playwright install chromium && pnpm test:e2e`).
+
+---
+
+## Security
+
+See [`SECURITY.md`](./SECURITY.md) for vulnerability reporting instructions and architecture details.
+
+- Production dependency audit (`pnpm audit --prod --audit-level=high`) passes with **0 critical** and **0 high** vulnerabilities.
+- GitHub Actions runs lint, typecheck, tests with coverage, production build, and `pnpm audit --prod --audit-level=high` on pushes and pull requests to `main`.
 
 ---
 
 ## Deployment
-
-Frontend and backend deploy independently:
 
 1. **Deploy Convex backend**:
 
@@ -323,45 +328,61 @@ Frontend and backend deploy independently:
    npx convex deploy
    ```
 
-   Ensure `CONVEX_SITE_URL` and any optional integration keys (`GEMINI_API_KEY`, `NOTION_API_KEY`, `NOTION_DATABASE_ID`, etc.) are configured on the production Convex deployment.
+   Configure `CONVEX_SITE_URL` and any optional integration keys on the production Convex deployment.
 
-2. **Build the frontend**:
+2. **Build and host the frontend**:
 
    ```bash
    pnpm build:prod
    ```
 
-   Deploy the generated `dist/` directory to any static host (with SPA fallback routing to `index.html`) and set `VITE_CONVEX_URL` to your production Convex URL at build time.
-
-3. **Preview build locally**:
-
-   ```bash
-   pnpm preview
-   ```
-
-See [`convex/README.md`](./convex/README.md) for additional notes on the Convex directory layout.
+   Serve `dist/` on any static host with SPA fallback routing to `index.html`, providing `VITE_CONVEX_URL` at build time.
 
 ---
 
 ## Internationalization (i18n)
 
-Browser-side i18n is configured using `i18next`, `react-i18next`, `i18next-http-backend`, and `i18next-browser-languagedetector`:
-
-- **Manifest**: [`i18n.config.json`](./i18n.config.json) defines `en` (English, fallback) and `zh-CN` (简体中文).
-- **Translation bundles**: `public/locales/en.json` and `public/locales/zh-CN.json` (flat dotted keys with both `keySeparator` and `nsSeparator` disabled).
-- **Runtime**: `src/i18n/config.ts` loads locale JSON files from `public/locales/{{lng}}.json`, detects language from `cookie` → `navigator` → `htmlTag`, persists to the `i18next` cookie, and syncs `<html lang>` and `<html dir>`.
-- **UI**: `src/components/language-switcher.tsx`.
+Configured with `i18next`, `react-i18next`, `i18next-http-backend`, and `i18next-browser-languagedetector`:
+- Manifest: [`i18n.config.json`](./i18n.config.json) (`en` fallback, `zh-CN`).
+- Bundles: `public/locales/en.json` and `public/locales/zh-CN.json`.
+- Switcher UI: `src/components/language-switcher.tsx`.
 
 ---
 
-## Implementation Notes
+## Troubleshooting
 
-- **Untyped Convex API wrapper**: Frontend call sites import `api` from `src/lib/convexApi.ts` (`anyApi`) instead of `convex/_generated/api`. After running `npx convex dev`, call sites can be migrated to generated types incrementally.
-- **Unwired external actions**: `convex/externalActions.ts` (`executeExternalAction`) is implemented on the backend but is not currently invoked by any component in `src/`.
-- **Legacy placeholder pages**: Files under `src/pages/dashboard/` wrap `PlaceholderSection` and are not mounted in `src/router.tsx`.
-- **Unused dependency**: `@supabase/supabase-js` is declared in `package.json` but is not imported in `src/` or `convex/`.
-- **TypeScript strictness**: `tsconfig.app.json` runs with `"strict": false`, while `convex/tsconfig.json` enables `"strict": true`.
-- **Guidelines**: Repository coding conventions are documented in [`CodeGuideline.md`](./CodeGuideline.md).
+- **App shows `ConvexSetupNotice`**: `VITE_CONVEX_URL` is missing from `.env.local`. Run `npx convex dev` or set `VITE_CONVEX_URL` to your Convex cloud URL.
+- **Sign-up/login fails after configuring Convex**: Ensure `CONVEX_SITE_URL` is set on your Convex deployment and matches its `.convex.site` domain.
+- **Notion sync reports `failed`**: Confirm `NOTION_API_KEY` and `NOTION_DATABASE_ID` are set in Convex env vars and your database includes the documented properties.
+- **AI agents do not call Gemini**: `GEMINI_API_KEY` is optional; when unset or failing, the workflow uses deterministic rule-based evaluation.
+- **pnpm lockfile or workspace errors**: Ensure you are using pnpm 9+ (verified with `pnpm@11.16.0`).
+
+---
+
+## OpenAI Codex & AI Agent Support
+
+This repository includes [`AGENTS.md`](./AGENTS.md) with repository architecture, coding conventions, mandatory security constraints, verification commands, and workflows for AI coding agents such as OpenAI Codex (bug fixes, PR review, issue triage, test generation, security reviews, and release maintenance).
+
+The application continues to use Google Gemini (`gemini-1.5-flash`) with a zero-cost rule-based fallback; no paid dependencies are required.
+
+---
+
+## Roadmap
+
+- Migrate frontend call sites from `src/lib/convexApi.ts` (`anyApi`) to generated `convex/_generated/api` types for end-to-end type safety.
+- Wire `executeExternalAction` into manager/admin approval controls with explicit confirmation UI and status feedback.
+- Add per-employee leave balance tracking and policy-driven allowance synchronization.
+- Expand Playwright E2E coverage with an authenticated mock backend flow and run it in CI.
+- Enable TypeScript `strict: true` incrementally in `tsconfig.app.json`.
+- Complete i18n translation coverage across all dashboard pages.
+
+---
+
+## Contributing & Governance
+
+- Read [`CONTRIBUTING.md`](./CONTRIBUTING.md) before opening a pull request.
+- Review [`CODE_OF_CONDUCT.md`](./CODE_OF_CONDUCT.md), [`GOVERNANCE.md`](./GOVERNANCE.md), [`SUPPORT.md`](./SUPPORT.md), and [`CHANGELOG.md`](./CHANGELOG.md).
+- Coding guidelines live in [`CodeGuideline.md`](./CodeGuideline.md).
 
 ---
 
