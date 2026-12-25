@@ -10,37 +10,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Check, X, ChevronDown, ChevronRight, ExternalLink } from "lucide-react";
 import { Fragment, useState } from "react";
-
-const STATUS_VARIANT: Record<string, "default" | "secondary" | "destructive" | "outline"> = {
-  pending: "secondary",
-  policy_review: "outline",
-  finance_review: "outline",
-  manager_review: "outline",
-  approved: "default",
-  rejected: "destructive",
-  action_failed: "destructive",
-  completed: "default",
-};
-
-const STATUS_LABEL: Record<string, string> = {
-  pending: "Pending",
-  policy_review: "Policy Review",
-  finance_review: "Finance Review",
-  manager_review: "Manager Review",
-  approved: "Approved",
-  rejected: "Rejected",
-  action_failed: "Action Failed",
-  completed: "Completed",
-};
-
-const TYPE_LABEL: Record<string, string> = {
-  leave: "Leave",
-  expense: "Expense",
-  equipment: "Equipment",
-  software: "Software",
-  travel: "Travel",
-  other: "Other",
-};
+import {
+  REQUEST_STATUS_LABEL,
+  REQUEST_STATUS_VARIANT,
+  REQUEST_TYPE_LABEL,
+  isActionableRequestStatus,
+} from "@/lib/requestUtils";
 
 export interface ReasoningEntry {
   agent: string;
@@ -166,6 +141,7 @@ const RequestsTable = ({
                       variant="ghost"
                       size="icon"
                       className="h-6 w-6"
+                      aria-label={isOpen ? "Collapse reasoning" : "Expand reasoning"}
                       onClick={() => toggleExpanded(request._id)}
                     >
                       {isOpen ? (
@@ -178,10 +154,10 @@ const RequestsTable = ({
                 )}
                 <TableCell>
                   <div className="font-medium text-foreground">
-                    {request.title ? request.title : (TYPE_LABEL[request.type] ?? request.type)}
+                    {request.title ? request.title : (REQUEST_TYPE_LABEL[request.type] ?? request.type)}
                   </div>
                   <div className="text-xs text-muted-foreground">
-                    Type: {TYPE_LABEL[request.type] ?? request.type}
+                    Type: {REQUEST_TYPE_LABEL[request.type] ?? request.type}
                     {request.amount !== undefined && ` · $${request.amount.toLocaleString()}`}
                   </div>
                 </TableCell>
@@ -199,8 +175,8 @@ const RequestsTable = ({
                 )}
                 <TableCell>
                   <div className="flex flex-col gap-1 items-start">
-                    <Badge variant={STATUS_VARIANT[request.status]} className="capitalize">
-                      {STATUS_LABEL[request.status] ?? request.status}
+                    <Badge variant={REQUEST_STATUS_VARIANT[request.status]} className="capitalize">
+                      {REQUEST_STATUS_LABEL[request.status] ?? request.status}
                     </Badge>
                     {request.externalActionProvider && (
                       request.externalActionSuccess ? (
@@ -226,7 +202,7 @@ const RequestsTable = ({
                 </TableCell>
                 {actionable && (
                   <TableCell className="text-right">
-                    {request.status === "pending" ? (
+                    {isActionableRequestStatus(request.status) ? (
                       <div className="flex justify-end gap-2">
                         <Button
                           size="sm"

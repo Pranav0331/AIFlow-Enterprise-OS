@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/lib/convexApi";
 import { buildTeamNames } from "@/lib/teamNames";
+import { REQUEST_TYPE_LABEL, hasAgentConflict } from "@/lib/requestUtils";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import {
   Card,
@@ -37,15 +38,6 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
-const TYPE_LABEL: Record<string, string> = {
-  leave: "Leave",
-  expense: "Expense",
-  equipment: "Equipment",
-  software: "Software",
-  travel: "Travel",
-  other: "Other",
-};
-
 const ManagerPendingApprovals = () => {
   const requests = useQuery(api.requests.listForManagerDepartment);
   const team = useQuery(api.users.listMyTeam);
@@ -64,17 +56,17 @@ const ManagerPendingApprovals = () => {
   // Dialog state for Rejection Reason
   const [rejectingRequestId, setRejectingRequestId] = useState<string | null>(null);
   const [rejectionReason, setRejectionReason] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submittingRequestId, setSubmittingRequestId] = useState<string | null>(null);
 
   const handleApprove = async (requestId: string) => {
-    setIsSubmitting(true);
+    setSubmittingRequestId(requestId);
     try {
       await setStatus({ requestId: requestId as Id<"requests">, status: "approved" });
       toast.success("Request approved successfully");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not approve request");
     } finally {
-      setIsSubmitting(false);
+      setSubmittingRequestId(null);
     }
   };
 
@@ -90,7 +82,7 @@ const ManagerPendingApprovals = () => {
       return;
     }
 
-    setIsSubmitting(true);
+    setSubmittingRequestId(rejectingRequestId);
     try {
       await setStatus({
         requestId: rejectingRequestId as Id<"requests">,
@@ -103,7 +95,7 @@ const ManagerPendingApprovals = () => {
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not reject request");
     } finally {
-      setIsSubmitting(false);
+      setSubmittingRequestId(null);
     }
   };
 
@@ -142,10 +134,11 @@ const ManagerPendingApprovals = () => {
             const financeEntry = reasoningLogs.find((l) => l.agent.includes("Finance"));
             const conflictEntry = reasoningLogs.find((l) => l.decision === "CONFLICT");
 
-            const activeDecisions = [policyEntry?.decision, itEntry?.decision, financeEntry?.decision].filter(Boolean) as string[];
-            const hasRejectOrFlag = activeDecisions.includes("REJECT") || activeDecisions.includes("FLAG");
-            const hasApprove = activeDecisions.includes("APPROVE");
-            const isConflict = Boolean(conflictEntry || (hasRejectOrFlag && hasApprove));
+            const isConflict = Boolean(
+              conflictEntry ||
+                hasAgentConflict([policyEntry?.decision, itEntry?.decision, financeEntry?.decision])
+            );
+            const isCardSubmitting = submittingRequestId === req._id;
 
             return (
               <Card key={req._id} className="border border-border shadow-sm overflow-hidden">
@@ -154,10 +147,10 @@ const ManagerPendingApprovals = () => {
                     <div>
                       <div className="flex items-center gap-2">
                         <CardTitle className="text-lg font-semibold text-foreground">
-                          {req.title ?? (TYPE_LABEL[req.type] ?? req.type)}
+                          {req.title ?? (REQUEST_TYPE_LABEL[req.type] ?? req.type)}
                         </CardTitle>
                         <Badge variant="outline" className="capitalize">
-                          {TYPE_LABEL[req.type] ?? req.type}
+                          {REQUEST_TYPE_LABEL[req.type] ?? req.type}
                         </Badge>
                       </div>
                       <div className="flex flex-wrap items-center gap-4 mt-2 text-xs text-muted-foreground">
@@ -309,7 +302,7 @@ const ManagerPendingApprovals = () => {
                       variant="outline"
                       className="border-rose-500/30 text-rose-600 hover:bg-rose-500/10 gap-1.5"
                       onClick={() => openRejectDialog(req._id)}
-                      disabled={isSubmitting}
+                      disabled={isCardSubmitting}
                     >
                       <X className="h-4 w-4" />
                       Reject Request
@@ -317,9 +310,9 @@ const ManagerPendingApprovals = () => {
                     <Button
                       className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1.5"
                       onClick={() => handleApprove(req._id)}
-                      disabled={isSubmitting}
+                      disabled={isCardSubmitting}
                     >
-                      {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                      {isCardSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
                       <Check className="h-4 w-4" />
                       Approve Request
                     </Button>
@@ -371,17 +364,17 @@ const ManagerPendingApprovals = () => {
                 setRejectingRequestId(null);
                 setRejectionReason("");
               }}
-              disabled={isSubmitting}
+              disabled={submittingRequestId !== null}
             >
               Cancel
             </Button>
             <Button
               variant="destructive"
               onClick={handleConfirmReject}
-              disabled={isSubmitting || !rejectionReason.trim()}
+              disabled={submittingRequestId !== null || !rejectionReason.trim()}
               className="gap-1.5"
             >
-              {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
+              {submittingRequestId !== null && <Loader2 className="h-4 w-4 animate-spin" />}
               Confirm Rejection
             </Button>
           </DialogFooter>

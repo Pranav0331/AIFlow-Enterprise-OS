@@ -51,10 +51,10 @@ const EmployeeManagementTable = () => {
   const fixMissingNames = useMutation(api.users.fixMissingNames);
 
   useEffect(() => {
-    if (currentUser) {
+    if (currentUser?.role === "admin" || currentUser?.role === "hr") {
       fixMissingNames().catch(() => {});
     }
-  }, [currentUser, fixMissingNames]);
+  }, [currentUser?.role, fixMissingNames]);
 
   const [isDeptDialogOpen, setIsDeptDialogOpen] = useState(false);
   const [newDeptName, setNewDeptName] = useState("");

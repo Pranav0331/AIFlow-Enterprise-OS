@@ -1,9 +1,8 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import type { FormEvent } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { useConvexAuth } from "convex/react";
-import { useEffect, useRef } from "react";
 import { useMutation } from "convex/react";
 import { api } from "@/lib/convexApi";
 import { Button } from "@/components/ui/button";
@@ -35,19 +34,28 @@ const Signup = () => {
   const [pendingCreate, setPendingCreate] = useState<{ companyName: string; name: string } | null>(null);
 
   useEffect(() => {
-    console.debug("signup effect: pendingCreate", pendingCreate, "isAuthenticated", isAuthenticated, "isLoading", isLoading);
     if (pendingCreate && isAuthenticated && !isLoading) {
+      let cancelled = false;
       (async () => {
         try {
-          console.debug("Creating company after auth:", pendingCreate);
           await createCompany({ companyName: pendingCreate.companyName, name: pendingCreate.name });
-          setPendingCreate(null);
-          navigate("/admin");
+          if (!cancelled) {
+            setPendingCreate(null);
+            navigate("/admin");
+          }
         } catch (err) {
-          setPendingCreate(null);
-          console.error("Error creating company after auth:", err);
+          if (!cancelled) {
+            setPendingCreate(null);
+            setIsSubmitting(false);
+            toast.error(
+              err instanceof Error ? err.message : "Could not create your company"
+            );
+          }
         }
       })();
+      return () => {
+        cancelled = true;
+      };
     }
   }, [pendingCreate, isAuthenticated, isLoading, createCompany, navigate]);
 
