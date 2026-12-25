@@ -1,0 +1,41 @@
+name: Feature request
+description: Propose a new feature or improvement for AIFlow Enterprise OS
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement
+      description: Describe the problem or limitation this feature addresses.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: Describe the behavior, API, or UI change you'd like to see.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Multi-tenant / RBAC
+        - Request Workflows & Policies
+        - AI Agents & Integrations
+        - Analytics & Audit Trail
+        - Developer Experience / Testing
+        - Documentation / i18n
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Any alternative approaches or workarounds you considered.
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Contribution
+      options:
+        - label: I am willing to help submit a pull request for this feature.
